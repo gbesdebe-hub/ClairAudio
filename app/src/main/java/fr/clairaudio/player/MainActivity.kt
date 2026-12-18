@@ -50,6 +50,8 @@ class MainActivity : AppCompatActivity() {
  private var shuffle = false
  private var sortMode = 0
  private var palette = 0
+ private var backgroundChoice = 0
+ private var backgroundOpacity = 0
  private var compact = false
  private var showArtist = true
  private lateinit var rootLayout: LinearLayout
@@ -98,6 +100,8 @@ class MainActivity : AppCompatActivity() {
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   palette = prefs.getInt("palette",0)
+  backgroundChoice = prefs.getInt("backgroundChoice",0).coerceIn(0,9)
+  backgroundOpacity = prefs.getInt("backgroundOpacity",0).coerceIn(0,100)
   compact = prefs.getBoolean("compact",false)
   showArtist = prefs.getBoolean("showArtist",true)
   gridMode = prefs.getBoolean("gridMode",false)
@@ -219,15 +223,29 @@ class MainActivity : AppCompatActivity() {
   4 -> Color.rgb(128,99,203) // sombre
   else -> Color.rgb(48,99,174) // bleu
  }
+ private val backgroundNames = arrayOf("Neutre", "Bleu ciel", "Rose poudré", "Lavande", "Vert sauge", "Sable", "Pêche", "Menthe", "Gris ardoise", "Noir")
+ private val backgroundColors = intArrayOf(0xFFF7F8FA.toInt(),0xFF90CAF9.toInt(),0xFFF8BBD0.toInt(),0xFFD1C4E9.toInt(),0xFFA5D6A7.toInt(),0xFFFFE0B2.toInt(),0xFFFFAB91.toInt(),0xFFB2DFDB.toInt(),0xFF78909C.toInt(),0xFF20232A.toInt())
+ private fun mixedBackground(choice: Int = backgroundChoice, opacity: Int = backgroundOpacity): Int {
+  val base = if(palette==4) Color.rgb(22,24,30) else Color.WHITE
+  val color = backgroundColors[choice.coerceIn(backgroundColors.indices)]
+  val fraction = opacity.coerceIn(0,100) / 100f
+  fun mix(a:Int,b:Int) = (a*(1f-fraction)+b*fraction).toInt().coerceIn(0,255)
+  return Color.rgb(mix(Color.red(base),Color.red(color)),mix(Color.green(base),Color.green(color)),mix(Color.blue(base),Color.blue(color)))
+ }
+ private fun backgroundTextColor(): Int {
+  val c=mixedBackground()
+  val luminance=(Color.red(c)*299+Color.green(c)*587+Color.blue(c)*114)/1000
+  return if(luminance<145) Color.WHITE else Color.rgb(27,29,34)
+ }
  private fun applyPalette() {
   if(!::rootLayout.isInitialized) return
   val dark = palette == 4
-  val background = if(dark) Color.rgb(22,24,30) else Color.rgb(250,250,252)
-  val foreground = if(dark) Color.WHITE else Color.rgb(26,27,31)
+  val background = mixedBackground()
+  val foreground = backgroundTextColor()
   rootLayout.setBackgroundColor(background)
   headingView.setTextColor(foreground)
-  status.setTextColor(if(dark) Color.LTGRAY else Color.DKGRAY)
-  list.setBackgroundColor(if(dark) Color.rgb(30,33,40) else Color.WHITE)
+  status.setTextColor(foreground)
+  list.setBackgroundColor(background)
   val tint = ColorStateList.valueOf(accent())
   fun tintButtons(group: LinearLayout) {
    for(i in 0 until group.childCount) (group.getChildAt(i) as? MaterialButton)?.backgroundTintList = tint
@@ -247,7 +265,7 @@ class MainActivity : AppCompatActivity() {
   settingsButton.setTextColor(accent())
   sortButton.backgroundTintList = tint
   viewButton.backgroundTintList = tint
-  tabs.setTabTextColors(if(dark) Color.LTGRAY else Color.DKGRAY, accent())
+  tabs.setTabTextColors(foreground, accent())
   tabs.setSelectedTabIndicatorColor(accent())
   list.invalidateViews()
  }
@@ -257,6 +275,38 @@ class MainActivity : AppCompatActivity() {
   val colors = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,options); setSelection(palette) }
   box.addView(TextView(this).apply { text="Couleur de l’application"; textSize=15f })
   box.addView(colors)
+  box.addView(TextView(this).apply { text="Couleur du fond"; textSize=15f; setPadding(0,12,0,2) })
+  val backgrounds=Spinner(this).apply {
+   adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,backgroundNames)
+   setSelection(backgroundChoice)
+  }
+  box.addView(backgrounds)
+  val opacityLabel=TextView(this).apply { text="Intensité du fond : $backgroundOpacity %"; textSize=14f }
+  box.addView(opacityLabel)
+  val opacityBar=SeekBar(this).apply { max=100; progress=backgroundOpacity }
+  box.addView(opacityBar)
+  val preview=TextView(this).apply {
+   text="Aperçu du fond  •  ClairAudio"; textSize=15f; gravity=Gravity.CENTER; minHeight=(60*resources.displayMetrics.density).toInt()
+  }
+  fun refreshPreview() {
+   val color=mixedBackground(backgrounds.selectedItemPosition,opacityBar.progress)
+   preview.setBackgroundColor(color)
+   val luminance=(Color.red(color)*299+Color.green(color)*587+Color.blue(color)*114)/1000
+   preview.setTextColor(if(luminance<145) Color.WHITE else Color.BLACK)
+   opacityLabel.text="Intensité du fond : ${opacityBar.progress} %"
+  }
+  opacityBar.setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
+   override fun onProgressChanged(bar:SeekBar,value:Int,fromUser:Boolean) { refreshPreview() }
+   override fun onStartTrackingTouch(bar:SeekBar) {}
+   override fun onStopTrackingTouch(bar:SeekBar) {}
+  })
+  backgrounds.onItemSelectedListener=object: android.widget.AdapterView.OnItemSelectedListener {
+   override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long) { refreshPreview() }
+   override fun onNothingSelected(parent:android.widget.AdapterView<*>?) {}
+  }
+  box.addView(preview)
+  refreshPreview()
+  box.addView(TextView(this).apply { text="0 % : fond neutre ; 100 % : couleur choisie. Le fond reste opaque pour préserver la lisibilité."; textSize=12f })
   fun check(label:String,checked:Boolean): CheckBox = CheckBox(this).apply { text=label; isChecked=checked; box.addView(this) }
   val dense=check("Liste compacte (police 13 sp, lignes moins hautes)",compact)
   val artists=check("Afficher l’artiste sous les titres",showArtist)
@@ -271,8 +321,9 @@ class MainActivity : AppCompatActivity() {
    .setNegativeButton("Annuler",null)
    .setPositiveButton("Enregistrer") { _, _ ->
     palette=colors.selectedItemPosition; compact=dense.isChecked; showArtist=artists.isChecked
+    backgroundChoice=backgrounds.selectedItemPosition; backgroundOpacity=opacityBar.progress
     gridMode=grid.isChecked; shuffle=random.isChecked; sortMode=sorting.selectedItemPosition
-    prefs.edit().putInt("palette",palette).putBoolean("compact",compact)
+    prefs.edit().putInt("palette",palette).putInt("backgroundChoice",backgroundChoice).putInt("backgroundOpacity",backgroundOpacity).putBoolean("compact",compact)
      .putBoolean("showArtist",showArtist).putBoolean("gridMode",gridMode)
      .putBoolean("shuffle",shuffle).putInt("sortMode",sortMode).apply()
     list.numColumns=if(gridMode) 2 else 1
@@ -299,12 +350,12 @@ class MainActivity : AppCompatActivity() {
    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
     val view = super.getView(position, convertView, parent)
     (view as? TextView)?.apply {
-     setTextColor(if(palette==4) Color.WHITE else Color.rgb(27,29,34)); setTextSize(TypedValue.COMPLEX_UNIT_SP, if(compact) 13f else 14f)
+     setTextColor(backgroundTextColor()); setTextSize(TypedValue.COMPLEX_UNIT_SP, if(compact) 13f else 14f)
      setPadding(22, if(compact) 9 else 14, 18, if(compact) 9 else 14); minHeight = ((if(gridMode) 96 else if(compact) 54 else 68) * resources.displayMetrics.density).toInt()
      maxLines = if(gridMode) 3 else 2
      ellipsize = android.text.TextUtils.TruncateAt.END
      gravity = if(gridMode) Gravity.CENTER else Gravity.CENTER_VERTICAL
-     setBackgroundColor(if(palette==4) Color.rgb(30,33,40) else Color.WHITE)
+     setBackgroundColor(mixedBackground())
     }
     return view
    }
