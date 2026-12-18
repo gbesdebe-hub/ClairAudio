@@ -9,6 +9,11 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.graphics.Color
+import android.graphics.Typeface
+import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
@@ -26,16 +31,21 @@ import com.google.common.util.concurrent.MoreExecutors
 class MainActivity : AppCompatActivity() {
  private var controller: MediaController? = null
  private lateinit var status: TextView
- private lateinit var list: ListView
+ private lateinit var list: GridView
  private lateinit var tabs: TabLayout
  private lateinit var playButton: MaterialButton
  private lateinit var shuffleButton: MaterialButton
  private var entries: List<AudioEntry> = emptyList()
  private var tab = 0
  private var currentFolder: DocumentFile? = null
+ private val folderHistory = mutableListOf<DocumentFile>()
+ private var gridMode = false
+ private lateinit var viewButton: MaterialButton
  private var selectedTree: Uri? = null
  private var podcastFolder: Uri? = null
  private var shuffle = false
+ private var sortMode = 0
+ private lateinit var sortButton: MaterialButton
  private val requestTree = 202
  private val requestPodcast = 203
  private val prefs by lazy { getSharedPreferences("clairaudio", MODE_PRIVATE) }
@@ -43,8 +53,13 @@ class MainActivity : AppCompatActivity() {
 
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
-  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 12, 12, 8) }
-  val heading = TextView(this).apply { text = "ClairAudio"; textSize = 26f; setPadding(8, 8, 8, 12) }
+  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 12, 12, 8); setBackgroundColor(Color.rgb(250,250,252)) }
+  root.setOnApplyWindowInsetsListener { view, insets ->
+   val bars = insets.getInsets(WindowInsets.Type.systemBars())
+   view.setPadding(12, 12 + bars.top, 12, 12 + bars.bottom)
+   insets
+  }
+  val heading = TextView(this).apply { text = "ClairAudio"; textSize = 26f; setTextColor(Color.rgb(26,27,31)); setTypeface(null, Typeface.BOLD); setPadding(8, 8, 8, 12) }
   root.addView(heading)
   tabs = TabLayout(this).apply {
    addTab(newTab().setText("Titres")); addTab(newTab().setText("Artistes")); addTab(newTab().setText("Dossiers"))
@@ -55,7 +70,7 @@ class MainActivity : AppCompatActivity() {
    })
   }
   root.addView(tabs)
-  status = TextView(this).apply { text = "Chargement de la bibliothèque…"; setPadding(8, 8, 8, 8) }
+  status = TextView(this).apply { text = "Chargement de la bibliothèque…"; setTextColor(Color.rgb(65,67,75)); setPadding(8, 8, 8, 8) }
   root.addView(status)
   val toolbar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
   fun tool(text: String, action: () -> Unit): MaterialButton = MaterialButton(this).apply {
@@ -65,7 +80,21 @@ class MainActivity : AppCompatActivity() {
   tool("Actualiser") { loadSongs() }
   shuffleButton = tool("Aléatoire : non") { shuffle = !shuffle; controller?.shuffleModeEnabled = shuffle; shuffleButton.text = if(shuffle) "Aléatoire : oui" else "Aléatoire : non" }
   root.addView(toolbar)
-  list = ListView(this).apply { dividerHeight = 1; setOnItemClickListener { _, _, pos, _ -> visibleItems.getOrNull(pos)?.second?.invoke() } }
+  sortButton = MaterialButton(this).apply { text = "Tri : titre A–Z"; isAllCaps = false; setOnClickListener {
+   sortMode = (sortMode + 1) % 3
+   text = when(sortMode) { 1 -> "Tri : ajout récent d’abord"; 2 -> "Tri : modification récente d’abord"; else -> "Tri : titre A–Z" }
+   render()
+  } }
+  root.addView(sortButton)
+  viewButton = MaterialButton(this).apply { text = "Affichage : liste"; isAllCaps = false; setOnClickListener {
+   gridMode = !gridMode; text = if(gridMode) "Affichage : icônes" else "Affichage : liste"
+   list.numColumns = if(gridMode) 2 else 1
+   list.verticalSpacing = if(gridMode) 10 else 2
+   list.horizontalSpacing = if(gridMode) 10 else 0
+   if(tab == 2) renderFolders() else render()
+  } }
+  root.addView(viewButton)
+  list = GridView(this).apply { numColumns = 1; verticalSpacing = 2; setBackgroundColor(Color.WHITE); setOnItemClickListener { _, _, pos, _ -> visibleItems.getOrNull(pos)?.second?.invoke() } }
   root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
   val playerBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
   fun playback(text: String, action: () -> Unit): MaterialButton = MaterialButton(this).apply {
@@ -93,17 +122,35 @@ class MainActivity : AppCompatActivity() {
  }
  private fun showRows(rows: List<Pair<String, () -> Unit>>) {
   visibleItems = rows
-  list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, rows.map { it.first })
+  list.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, rows.map { it.first }) {
+   override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+    val view = super.getView(position, convertView, parent)
+    (view as? TextView)?.apply {
+     setTextColor(Color.rgb(27,29,34)); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+     setPadding(16, 12, 12, 12); minHeight = ((if(gridMode) 90 else 58) * resources.displayMetrics.density).toInt()
+     maxLines = if(gridMode) 3 else 2
+     ellipsize = android.text.TextUtils.TruncateAt.END
+     gravity = if(gridMode) Gravity.CENTER else Gravity.CENTER_VERTICAL
+     setBackgroundColor(if(position % 2 == 0) Color.WHITE else Color.rgb(247,247,250))
+    }
+    return view
+   }
+  }
  }
  private fun play(items: List<MediaItem>, index: Int) {
   if(items.isEmpty()) return
   controller?.apply { setMediaItems(items, index.coerceIn(0, items.lastIndex), 0); shuffleModeEnabled = shuffle; prepare(); play() }
  }
+ private fun order(items: List<AudioEntry>): List<AudioEntry> = when(sortMode) {
+  1 -> items.sortedWith(compareByDescending<AudioEntry> { it.added }.thenByDescending { it.modified })
+  2 -> items.sortedWith(compareByDescending<AudioEntry> { it.modified }.thenByDescending { it.added })
+  else -> items.sortedBy { (it.item.mediaMetadata.title ?: "").toString().lowercase() }
+ }
  private fun render() {
   if(!::list.isInitialized) return
   when(tab) {
    0 -> {
-    val ordered = entries.sortedBy { (it.item.mediaMetadata.title ?: "").toString().lowercase() }
+    val ordered = order(entries)
     showRows(ordered.mapIndexed { i, e -> "${e.item.mediaMetadata.title}  ·  ${e.item.mediaMetadata.artist}" to { play(ordered.map { it.item }, i) } })
    }
    1 -> {
@@ -115,17 +162,30 @@ class MainActivity : AppCompatActivity() {
  }
  private fun showArtist(name: String, tracks: List<AudioEntry>) {
   status.text = name
-  val ordered = tracks.sortedBy { (it.item.mediaMetadata.title ?: "").toString().lowercase() }
+  val ordered = order(tracks)
   showRows(listOf("← Tous les artistes" to { status.text = "${entries.size} fichiers audio indexés"; render() }) + ordered.mapIndexed { i, e -> "${e.item.mediaMetadata.title}" to { play(ordered.map { it.item }, i) } })
  }
  private fun renderFolders() {
+  try { renderFoldersSafe() } catch(e:Exception) {
+   currentFolder = null; folderHistory.clear()
+   status.text = "Navigation impossible : ${e.message ?: "dossier non accessible"}"
+   showRows(listOf("← Retour aux dossiers" to { renderFolders() }))
+  }
+ }
+ private fun renderFoldersSafe() {
   val rows = mutableListOf<Pair<String, () -> Unit>>()
   if(currentFolder != null) {
    val folder = currentFolder ?: return
    status.text = "Dossier : ${folder.name}"
-   rows.add("← Retour" to { currentFolder = folder.parentFile; renderFolders() })
-   val children = try { folder.listFiles().toList() } catch(e:Exception) { emptyList() }
-   children.filter { it.isDirectory }.sortedBy { it.name?.lowercase() }.forEach { child -> rows.add("📁 ${child.name}" to { currentFolder = child; renderFolders() }) }
+   rows.add("← Retour" to {
+    currentFolder = if(folderHistory.isNotEmpty()) folderHistory.removeAt(folderHistory.lastIndex) else null
+    renderFolders()
+   })
+   val children = try { folder.listFiles().toList() } catch(e:Exception) {
+    status.text = "Dossier inaccessible : ${e.message ?: "autorisation manquante"}"
+    emptyList()
+   }
+   children.filter { it.isDirectory }.sortedBy { it.name?.lowercase() }.forEach { child -> rows.add("📁 ${child.name}" to { folderHistory.add(folder); currentFolder = child; renderFolders() }) }
    val audio = children.filter { it.isFile && Library.isAudio(it.name ?: "") }.sortedByDescending { it.lastModified() }
    val items = audio.map { doc -> MediaItem.Builder().setMediaId(doc.uri.toString()).setUri(doc.uri).setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(doc.name ?: "Audio").setIsPlayable(true).build()).build() }
    audio.forEachIndexed { i, doc -> rows.add("♪ ${doc.name}" to { play(items, i) }) }
@@ -133,8 +193,8 @@ class MainActivity : AppCompatActivity() {
    status.text = "Choisis un dossier ou parcours les fichiers indexés"
    rows.add("＋ Choisir un dossier musical (mémoire ou carte SD)" to { pickFolder(requestTree, selectedTree) })
    rows.add("⚙ Choisir / modifier le dossier Podcasts" to { pickFolder(requestPodcast, podcastFolder) })
-   selectedTree?.let { uri -> rows.add("📁 Dossier musical sélectionné" to { currentFolder = DocumentFile.fromTreeUri(this, uri); renderFolders() }) }
-   podcastFolder?.let { uri -> rows.add("📁 Podcasts" to { currentFolder = DocumentFile.fromTreeUri(this, uri); renderFolders() }) }
+   selectedTree?.let { uri -> rows.add("📁 Dossier musical sélectionné" to { folderHistory.clear(); currentFolder = DocumentFile.fromTreeUri(this, uri); renderFolders() }) }
+   podcastFolder?.let { uri -> rows.add("📁 Podcasts" to { folderHistory.clear(); currentFolder = DocumentFile.fromTreeUri(this, uri); renderFolders() }) }
    entries.groupBy { "${it.volume} / ${it.folder}" }.toSortedMap(String.CASE_INSENSITIVE_ORDER).forEach { (folder, tracks) ->
     rows.add("📁 $folder (${tracks.size})" to { showIndexedFolder(folder, tracks) })
    }
@@ -143,7 +203,7 @@ class MainActivity : AppCompatActivity() {
  }
  private fun showIndexedFolder(name: String, tracks: List<AudioEntry>) {
   status.text = name
-  val ordered = tracks.sortedByDescending { it.modified }
+  val ordered = order(tracks)
   showRows(listOf("← Dossiers" to { renderFolders() }) + ordered.mapIndexed { i, e -> "♪ ${e.item.mediaMetadata.title}" to { play(ordered.map { it.item }, i) } })
  }
  private fun pickFolder(code: Int, uri: Uri?) {
@@ -162,7 +222,7 @@ class MainActivity : AppCompatActivity() {
    contentResolver.takePersistableUriPermission(uri, flags)
    if(requestCode == requestPodcast) { podcastFolder = uri; prefs.edit().putString("podcastFolder", uri.toString()).apply() }
    else { selectedTree = uri; prefs.edit().putString("musicTree", uri.toString()).apply() }
-   currentFolder = DocumentFile.fromTreeUri(this, uri); renderFolders()
+   folderHistory.clear(); currentFolder = DocumentFile.fromTreeUri(this, uri); renderFolders()
   } catch(e:Exception) { status.text = "Impossible d'accéder au dossier : ${e.message}" }
  }
  private fun showSharedLink(shared: Intent) {

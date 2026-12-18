@@ -1,13 +1,12 @@
-# ClairAudio v0.4 - prototype non compilé
+# ClairAudio v0.6 (code source, compilation GitHub requise)
 
-Material 3, onglets Titres / Artistes / Dossiers, lecture aléatoire, bibliothèque MediaStore multi-volumes, sélection de dossier via Android SAF pour mémoire interne et microSD, dossiers Podcasts mémorisés, lecture sans pochettes. Dans les dossiers sélectionnés, les fichiers sont triés par date de modification décroissante.
-
-## Installation GitHub
-Remplacer les fichiers correspondants dans le dépôt (ne pas téléverser le dossier ClairAudio_v04 comme sous-dossier), conserver la structure, puis Actions > Compiler APK ClairAudio > Run workflow. Une nouvelle compilation et des tests réels sont indispensables.
+- Correctif de navigation : historique explicite des dossiers SAF au lieu de `DocumentFile.parentFile` (souvent indisponible pour les arbres SAF), gestion des exceptions de navigation.
+- Bouton **Affichage : liste / icônes**. Liste 1 colonne, grille 2 colonnes, sans pochettes, avec symboles dossier / note.
+- Police 14sp (pas agrandie), interlignes, hauteur de cellule, troncature des longs titres et contraste explicite.
+- Tri par titre, date d'ajout décroissante ou modification décroissante pour fichiers MediaStore. Fichiers SAF triés par modification décroissante.
+- Icône musicale v0.5 conservée.
 
 ## Limites
-- Aucun téléchargement de podcast ou extraction YouTube.
-- Sélection d'un seul dossier musical supplémentaire à la fois, plus un dossier Podcasts mémorisé.
-- MediaStore peut ne pas indexer tous les fichiers de microSD ; l'accès SAF permet de parcourir un dossier explicitement choisi.
-- Android Auto utilise toujours le catalogue MediaStore ; les fichiers uniquement accessibles via SAF n'y apparaissent pas encore.
-- Pas de tests sur S20, Android Auto ou sur une carte microSD ; code non compilé ici.
+Code non compilé ni testé sur appareil ici. Si une erreur survient dans GitHub Actions, transmettre les premières lignes `e:` de compilation. Pour les cartes SD, sélectionner un dossier avec le sélecteur Android. La navigation SAF reste synchrone et pourrait ralentir sur de très gros dossiers ; des tests réels sont nécessaires. Android Auto reste limité au catalogue MediaStore.
+
+Visual in this file was generated with Microsoft Copilot.
