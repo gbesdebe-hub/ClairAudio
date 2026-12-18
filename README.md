@@ -1,9 +1,13 @@
-# ClairAudio v1.0 - refonte visuelle inspirée de Pulsar
+# ClairAudio v1.1 : barre de lecture interactive
 
-En-tête compact, onglets en haut, lignes aérées et sans boutons de liste, contrôles en mini-lecteur persistant avec titre, artiste, progression et précédent/lecture/suivant, paramètres via icône en haut. Icône originale, palettes, modes liste/grille, tri chronologique, carte SD, reprise et navigation Android Auto de la v0.9 conservés.
+- Curseur SeekBar de progression (0 à 1000) glissable : déplacement vers la position souhaitée via MediaController.seekTo() à la fin du geste.
+- Temps écoulé à gauche, durée totale à droite, en m:ss ou h:mm:ss.
+- Rafraîchissement toutes les 750 ms, suspendu pendant le déplacement du curseur.
+- Durée inconnue : `--:--` et curseur désactivé.
+- Aucune pochette d'album ; icône d'application ClairAudio conservée.
+- Toutes les fonctions v1.0, dont reprise de lecture, onglets et navigation Android Auto, sont conservées.
 
-**Différences volontaires :** aucune pochette d'album, identité ClairAudio originale, pas de reproduction des logos ou ressources de Pulsar. Les contrôles secondaires (tri, vue, actualiser, aléatoire) sont toujours visibles ; leur regroupement dans un menu secondaire serait une prochaine amélioration.
-
-**Validation :** archive vérifiée, mais code Android non compilé ici et rendu non testé sur Samsung S20. Compiler dans GitHub Actions avant installation. Les commandes Android Auto restent pilotées par l'interface du véhicule.
+## Compilation
+Téléverser le contenu de ce ZIP à la racine du dépôt GitHub puis exécuter Actions > Compiler APK ClairAudio. Ce code n'a pas été compilé ni testé sur le S20. Vérifier les longs podcasts, le passage à une position précise et la reprise après fermeture.
 
 Visual in this file was generated with Microsoft Copilot.

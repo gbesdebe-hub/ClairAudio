@@ -59,7 +59,15 @@ class MainActivity : AppCompatActivity() {
  private lateinit var settingsButton: MaterialButton
  private lateinit var miniTitle: TextView
  private lateinit var miniArtist: TextView
- private lateinit var miniProgress: ProgressBar
+ private lateinit var miniProgress: SeekBar
+ private lateinit var elapsedLabel: TextView
+ private lateinit var durationLabel: TextView
+ private var draggingSeek = false
+ private fun formatTime(ms: Long): String {
+  val seconds = (ms.coerceAtLeast(0L) / 1000)
+  return if(seconds >= 3600) "%d:%02d:%02d".format(seconds/3600,(seconds%3600)/60,seconds%60)
+   else "%d:%02d".format(seconds/60,seconds%60)
+ }
  private val uiHandler = Handler(Looper.getMainLooper())
  private val updateMini = object : Runnable {
   override fun run() {
@@ -69,7 +77,13 @@ class MainActivity : AppCompatActivity() {
     miniArtist.text=item?.mediaMetadata?.artist ?: "Choisissez un titre"
     val duration=controller?.duration ?: 0L
     val pos=controller?.currentPosition ?: 0L
-    miniProgress.progress=if(duration>0) ((pos.coerceAtLeast(0L)*1000)/duration).toInt().coerceIn(0,1000) else 0
+    val validDuration = duration > 0 && duration != androidx.media3.common.C.TIME_UNSET
+    if(!draggingSeek) {
+     miniProgress.isEnabled = validDuration
+     miniProgress.progress = if(validDuration) ((pos.coerceAtLeast(0L)*1000)/duration).toInt().coerceIn(0,1000) else 0
+     elapsedLabel.text = formatTime(pos)
+    }
+    durationLabel.text = if(validDuration) formatTime(duration) else "--:--"
     playButton.text=if(controller?.isPlaying==true) "Ⅱ" else "▶"
    }
    uiHandler.postDelayed(this,750)
@@ -160,8 +174,31 @@ class MainActivity : AppCompatActivity() {
   miniArtist=TextView(this).apply { text="Choisissez un titre"; textSize=12f; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
   textRow.addView(miniTitle); textRow.addView(miniArtist)
   mini.addView(textRow)
-  miniProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max=1000; progress=0 }
-  mini.addView(miniProgress,LinearLayout.LayoutParams(-1,(3*resources.displayMetrics.density).toInt()))
+  val timeRow=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+  elapsedLabel=TextView(this).apply { text="0:00"; textSize=12f }
+  durationLabel=TextView(this).apply { text="--:--"; textSize=12f; gravity=Gravity.END }
+  timeRow.addView(elapsedLabel,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
+  timeRow.addView(durationLabel,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
+  mini.addView(timeRow)
+  miniProgress=SeekBar(this).apply {
+   max=1000; progress=0; isEnabled=false
+   contentDescription="Position de lecture"
+   setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+    override fun onStartTrackingTouch(bar: SeekBar) { draggingSeek=true }
+    override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+     if(fromUser) {
+      val d=controller?.duration ?: 0L
+      if(d>0 && d!=androidx.media3.common.C.TIME_UNSET) elapsedLabel.text=formatTime((d*value)/1000)
+     }
+    }
+    override fun onStopTrackingTouch(bar: SeekBar) {
+     val d=controller?.duration ?: 0L
+     if(d>0 && d!=androidx.media3.common.C.TIME_UNSET) controller?.seekTo((d*bar.progress)/1000)
+     draggingSeek=false
+    }
+   })
+  }
+  mini.addView(miniProgress,LinearLayout.LayoutParams(-1,ViewGroup.LayoutParams.WRAP_CONTENT))
   mini.addView(playerBar)
   root.addView(mini,LinearLayout.LayoutParams(-1,ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(10,5,10,6) })
   setContentView(root)
@@ -202,6 +239,10 @@ class MainActivity : AppCompatActivity() {
   }
   miniTitle.setTextColor(foreground)
   miniArtist.setTextColor(if(dark) Color.LTGRAY else Color.DKGRAY)
+  elapsedLabel.setTextColor(if(dark) Color.LTGRAY else Color.DKGRAY)
+  durationLabel.setTextColor(if(dark) Color.LTGRAY else Color.DKGRAY)
+  miniProgress.progressTintList=ColorStateList.valueOf(accent())
+  miniProgress.thumbTintList=ColorStateList.valueOf(accent())
   settingsButton.backgroundTintList = ColorStateList.valueOf(background)
   settingsButton.setTextColor(accent())
   sortButton.backgroundTintList = tint
