@@ -13,6 +13,9 @@ import android.view.View
 import android.view.WindowInsets
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.content.res.ColorStateList
 import android.util.TypedValue
 import android.view.ViewGroup
@@ -54,6 +57,24 @@ class MainActivity : AppCompatActivity() {
  private lateinit var toolbar: LinearLayout
  private lateinit var playerBar: LinearLayout
  private lateinit var settingsButton: MaterialButton
+ private lateinit var miniTitle: TextView
+ private lateinit var miniArtist: TextView
+ private lateinit var miniProgress: ProgressBar
+ private val uiHandler = Handler(Looper.getMainLooper())
+ private val updateMini = object : Runnable {
+  override fun run() {
+   if(::miniTitle.isInitialized) {
+    val item=controller?.currentMediaItem
+    miniTitle.text=item?.mediaMetadata?.title ?: "Aucune lecture"
+    miniArtist.text=item?.mediaMetadata?.artist ?: "Choisissez un titre"
+    val duration=controller?.duration ?: 0L
+    val pos=controller?.currentPosition ?: 0L
+    miniProgress.progress=if(duration>0) ((pos.coerceAtLeast(0L)*1000)/duration).toInt().coerceIn(0,1000) else 0
+    playButton.text=if(controller?.isPlaying==true) "Ⅱ" else "▶"
+   }
+   uiHandler.postDelayed(this,750)
+  }
+ }
  private lateinit var sortButton: MaterialButton
  private val requestTree = 202
  private val requestPodcast = 203
@@ -68,16 +89,18 @@ class MainActivity : AppCompatActivity() {
   gridMode = prefs.getBoolean("gridMode",false)
   sortMode = prefs.getInt("sortMode",0).coerceIn(0,2)
   shuffle = prefs.getBoolean("shuffle",false)
-  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 12, 12, 8); setBackgroundColor(Color.rgb(250,250,252)) }
+  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, 0); setBackgroundColor(Color.rgb(250,250,252)) }
   rootLayout = root
   root.setOnApplyWindowInsetsListener { view, insets ->
    val bars = insets.getInsets(WindowInsets.Type.systemBars())
-   view.setPadding(12, 12 + bars.top, 12, 12 + bars.bottom)
+   view.setPadding(0, bars.top, 0, bars.bottom)
    insets
   }
-  val heading = TextView(this).apply { text = "ClairAudio"; textSize = 26f; setTextColor(Color.rgb(26,27,31)); setTypeface(null, Typeface.BOLD); setPadding(8, 8, 8, 12) }
+  val heading = TextView(this).apply { text = "ClairAudio"; textSize = 23f; setTextColor(Color.rgb(26,27,31)); setTypeface(null, Typeface.BOLD); setPadding(22, 20, 18, 14) }
   headingView = heading
-  root.addView(heading)
+  val top = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+  top.addView(heading,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
+  root.addView(top)
   tabs = TabLayout(this).apply {
    addTab(newTab().setText("Titres")); addTab(newTab().setText("Artistes")); addTab(newTab().setText("Dossiers"))
    addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
@@ -96,8 +119,9 @@ class MainActivity : AppCompatActivity() {
   }
   tool("Actualiser") { loadSongs() }
   shuffleButton = tool("Aléatoire : non") { shuffle = !shuffle; prefs.edit().putBoolean("shuffle",shuffle).apply(); controller?.shuffleModeEnabled = shuffle; shuffleButton.text = if(shuffle) "Aléatoire : oui" else "Aléatoire : non" }
-  settingsButton = MaterialButton(this).apply { text = "⚙ Paramètres"; isAllCaps = false; setOnClickListener { showSettings() } }
-  root.addView(settingsButton)
+  settingsButton = MaterialButton(this).apply { text = "⚙"; contentDescription="Paramètres"; isAllCaps = false; setOnClickListener { showSettings() }; minWidth=48 }
+  top.addView(settingsButton)
+  // Compact library actions below tabs
   root.addView(toolbar)
   shuffleButton.text = if(shuffle) "Aléatoire : oui" else "Aléatoire : non"
   sortButton = MaterialButton(this).apply { text = "Tri : titre A–Z"; isAllCaps = false; setOnClickListener {
@@ -118,7 +142,7 @@ class MainActivity : AppCompatActivity() {
   } }
   viewButton.text = if(gridMode) "Affichage : icônes" else "Affichage : liste"
   root.addView(viewButton)
-  list = GridView(this).apply { numColumns = if(gridMode) 2 else 1; verticalSpacing = 2; setBackgroundColor(Color.WHITE); setOnItemClickListener { _, _, pos, _ -> visibleItems.getOrNull(pos)?.second?.invoke() } }
+  list = GridView(this).apply { numColumns = if(gridMode) 2 else 1; verticalSpacing = 1; setBackgroundColor(Color.WHITE); setOnItemClickListener { _, _, pos, _ -> visibleItems.getOrNull(pos)?.second?.invoke() } }
   root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
   playerBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
   fun playback(text: String, action: () -> Unit): MaterialButton = MaterialButton(this).apply {
@@ -127,10 +151,22 @@ class MainActivity : AppCompatActivity() {
   playback("◀◀") { controller?.seekToPreviousMediaItem() }
   playButton = playback("▶ / ❚❚") { controller?.let { if(it.isPlaying) it.pause() else it.play() } }
   playback("▶▶") { controller?.seekToNextMediaItem() }
-  root.addView(TextView(this).apply { text="Reprise : ▶ reprend le dernier titre à la position mémorisée"; textSize=12f; setPadding(8,0,8,2) })
-  root.addView(playerBar)
+  val mini = LinearLayout(this).apply {
+   orientation=LinearLayout.VERTICAL; setPadding(14,8,14,5)
+   background=GradientDrawable().apply { cornerRadius=18f*resources.displayMetrics.density; setColor(Color.rgb(238,240,246)) }
+  }
+  val textRow=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+  miniTitle=TextView(this).apply { text="Aucune lecture"; textSize=14f; setTypeface(null,Typeface.BOLD); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
+  miniArtist=TextView(this).apply { text="Choisissez un titre"; textSize=12f; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
+  textRow.addView(miniTitle); textRow.addView(miniArtist)
+  mini.addView(textRow)
+  miniProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max=1000; progress=0 }
+  mini.addView(miniProgress,LinearLayout.LayoutParams(-1,(3*resources.displayMetrics.density).toInt()))
+  mini.addView(playerBar)
+  root.addView(mini,LinearLayout.LayoutParams(-1,ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(10,5,10,6) })
   setContentView(root)
   applyPalette()
+  uiHandler.post(updateMini)
   podcastFolder = prefs.getString("podcastFolder", null)?.let(Uri::parse)
   selectedTree = prefs.getString("musicTree", null)?.let(Uri::parse)
   if(intent?.action == Intent.ACTION_SEND) showSharedLink(intent)
@@ -159,8 +195,15 @@ class MainActivity : AppCompatActivity() {
   fun tintButtons(group: LinearLayout) {
    for(i in 0 until group.childCount) (group.getChildAt(i) as? MaterialButton)?.backgroundTintList = tint
   }
-  tintButtons(toolbar); tintButtons(playerBar)
-  settingsButton.backgroundTintList = tint
+  tintButtons(toolbar)
+  for(i in 0 until playerBar.childCount) (playerBar.getChildAt(i) as? MaterialButton)?.apply {
+   backgroundTintList=ColorStateList.valueOf(if(dark) Color.rgb(55,58,69) else Color.rgb(238,240,246))
+   setTextColor(if(dark) Color.WHITE else accent())
+  }
+  miniTitle.setTextColor(foreground)
+  miniArtist.setTextColor(if(dark) Color.LTGRAY else Color.DKGRAY)
+  settingsButton.backgroundTintList = ColorStateList.valueOf(background)
+  settingsButton.setTextColor(accent())
   sortButton.backgroundTintList = tint
   viewButton.backgroundTintList = tint
   tabs.setTabTextColors(if(dark) Color.LTGRAY else Color.DKGRAY, accent())
@@ -216,11 +259,11 @@ class MainActivity : AppCompatActivity() {
     val view = super.getView(position, convertView, parent)
     (view as? TextView)?.apply {
      setTextColor(if(palette==4) Color.WHITE else Color.rgb(27,29,34)); setTextSize(TypedValue.COMPLEX_UNIT_SP, if(compact) 13f else 14f)
-     setPadding(16, if(compact) 7 else 12, 12, if(compact) 7 else 12); minHeight = ((if(gridMode) 90 else if(compact) 46 else 58) * resources.displayMetrics.density).toInt()
+     setPadding(22, if(compact) 9 else 14, 18, if(compact) 9 else 14); minHeight = ((if(gridMode) 96 else if(compact) 54 else 68) * resources.displayMetrics.density).toInt()
      maxLines = if(gridMode) 3 else 2
      ellipsize = android.text.TextUtils.TruncateAt.END
      gravity = if(gridMode) Gravity.CENTER else Gravity.CENTER_VERTICAL
-     setBackgroundColor(if(palette==4) { if(position%2==0) Color.rgb(30,33,40) else Color.rgb(39,42,50) } else if(position % 2 == 0) Color.WHITE else Color.rgb(247,247,250))
+     setBackgroundColor(if(palette==4) Color.rgb(30,33,40) else Color.WHITE)
     }
     return view
    }
@@ -324,5 +367,5 @@ class MainActivity : AppCompatActivity() {
   if(requestCode == 1 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) connect()
   else status.text = "Autorise l'accès aux fichiers audio dans les paramètres Android."
  }
- override fun onDestroy() { controller?.release(); super.onDestroy() }
+ override fun onDestroy() { uiHandler.removeCallbacks(updateMini); controller?.release(); super.onDestroy() }
 }

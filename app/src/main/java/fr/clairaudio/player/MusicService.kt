@@ -22,6 +22,36 @@ class MusicService : MediaLibraryService() {
  private lateinit var session: MediaLibrarySession
  private var catalog: List<MediaItem> = emptyList()
  private var initializing = true
+ private var indexEntries: List<AudioEntry> = emptyList()
+ private val rootId = "root"
+ private fun node(id: String, title: String) = MediaItem.Builder().setMediaId(id)
+  .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setIsBrowsable(true).setIsPlayable(false).build()).build()
+ private fun carChildren(id: String): List<MediaItem>? {
+  return when {
+   id == rootId -> listOf(node("car:titles","Titres"),node("car:artists","Artistes"),node("car:folders","Dossiers"),node("car:podcasts","Podcasts"))
+   id == "car:titles" -> indexEntries.map { it.item }
+   id == "car:podcasts" -> indexEntries.filter { it.isPodcast }.sortedByDescending { it.added }.map { it.item }
+   id == "car:artists" -> indexEntries.groupBy { (it.item.mediaMetadata.artist ?: "Artiste inconnu").toString() }.keys.sortedWith(String.CASE_INSENSITIVE_ORDER).map { node("artist:" + android.net.Uri.encode(it),it) }
+   id.startsWith("artist:") -> indexEntries.filter { (it.item.mediaMetadata.artist ?: "Artiste inconnu").toString() == android.net.Uri.decode(id.removePrefix("artist:")) }.map { it.item }
+   id == "car:folders" -> indexEntries.map { it.volume }.distinct().sorted().map { node("volume:"+android.net.Uri.encode(it),it) }
+   id.startsWith("volume:") -> {
+    val volume=android.net.Uri.decode(id.removePrefix("volume:"))
+    val folders=indexEntries.filter { it.volume==volume }.map { it.folder.trim('/') }.filter { it.isNotEmpty() }
+    folders.map { it.substringBefore('/') }.distinct().sorted().map { node("path:"+android.net.Uri.encode(volume)+":"+android.net.Uri.encode(it),it) }
+   }
+   id.startsWith("path:") -> {
+    val parts=id.removePrefix("path:").split(":",limit=2)
+    if(parts.size != 2) return null
+    val volume=android.net.Uri.decode(parts[0]); val path=android.net.Uri.decode(parts[1])
+    val scoped=indexEntries.filter { it.volume==volume && it.folder.trim('/').startsWith("$path/") }
+    val childFolders=scoped.mapNotNull { e -> e.folder.trim('/').removePrefix("$path/").takeIf { it.isNotEmpty() }?.substringBefore('/') }.distinct().sorted()
+    val children=childFolders.map { child -> node("path:"+android.net.Uri.encode(volume)+":"+android.net.Uri.encode("$path/$child"),child) }
+    children + indexEntries.filter { it.volume==volume && it.folder.trim('/')==path }.sortedByDescending { it.added }.map { it.item }
+   }
+   else -> null
+  }
+ }
+
  private val saveHandler = Handler(Looper.getMainLooper())
  private val store by lazy { getSharedPreferences("playback_resume", MODE_PRIVATE) }
  private val periodicSave = object : Runnable {
@@ -37,6 +67,7 @@ class MusicService : MediaLibraryService() {
     .put("title",item.mediaMetadata.title?.toString() ?: "Audio")
     .put("artist",item.mediaMetadata.artist?.toString() ?: ""))
   }
+  if(queue.length()==0) return
   store.edit().putString("queue",queue.toString())
    .putInt("index",player.currentMediaItemIndex.coerceAtLeast(0))
    .putLong("position",player.currentPosition.coerceAtLeast(0L))
@@ -71,7 +102,8 @@ class MusicService : MediaLibraryService() {
 
  override fun onCreate() {
   super.onCreate()
-  catalog = Library.songs(this)
+  indexEntries = Library.entries(this)
+  catalog = indexEntries.map { it.item }
   player = ExoPlayer.Builder(this).build().apply {
    setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
    addListener(object : Player.Listener {
@@ -84,14 +116,15 @@ class MusicService : MediaLibraryService() {
   initializing = false
   saveHandler.postDelayed(periodicSave,5000)
   session = MediaLibrarySession.Builder(this, player, object : MediaLibrarySession.Callback {
-   override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(LibraryResult.ofItem(MediaItem.Builder().setMediaId("root").setMediaMetadata(MediaMetadata.Builder().setTitle("ClairAudio").setIsBrowsable(true).setIsPlayable(false).build()).build(), params))
+   override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(LibraryResult.ofItem(node(rootId,"ClairAudio"), params))
    override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<com.google.common.collect.ImmutableList<MediaItem>>> {
-    if(parentId != "root" || page < 0 || pageSize <= 0) return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
-    val start = (page.toLong() * pageSize).coerceAtMost(catalog.size.toLong()).toInt()
-    val end = (start.toLong() + pageSize).coerceAtMost(catalog.size.toLong()).toInt()
-    return Futures.immediateFuture(LibraryResult.ofItemList(catalog.subList(start, end), params))
+    if(page < 0 || pageSize <= 0) return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
+    val children=carChildren(parentId) ?: return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
+    val start=(page.toLong()*pageSize).coerceAtMost(children.size.toLong()).toInt()
+    val end=(start.toLong()+pageSize).coerceAtMost(children.size.toLong()).toInt()
+    return Futures.immediateFuture(LibraryResult.ofItemList(children.subList(start,end),params))
    }
-   override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(catalog.find { it.mediaId == mediaId }?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
+   override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture((catalog.find { it.mediaId == mediaId } ?: carChildren(mediaId)?.let { node(mediaId,mediaId) })?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
    override fun onAddMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> = Futures.immediateFuture(mediaItems.mapNotNull { requested ->
     catalog.find { it.mediaId == requested.mediaId } ?: requested.takeIf { it.localConfiguration?.uri?.scheme == "content" }
    })
