@@ -1,0 +1,1 @@
+<resources><style name="Theme.ClairAudio" parent="Theme.Material3.DayNight.NoActionBar"><item name="colorPrimary">#375E91</item><item name="colorSecondary">#506780</item><item name="android:statusBarColor">?attr/colorSurface</item></style></resources>

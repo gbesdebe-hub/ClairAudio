@@ -6,28 +6,33 @@ import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 
-data class AudioEntry(val item: MediaItem, val folder: String, val modified: Long, val added: Long, val isPodcast: Boolean)
+data class AudioEntry(val item: MediaItem, val folder: String, val modified: Long, val added: Long, val isPodcast: Boolean, val volume: String = "Mémoire")
 
 object Library {
+ private val extensions = listOf("mp3", "flac", "aac", "m4a", "ogg", "opus", "wav", "wma")
+ fun isAudio(name: String): Boolean = extensions.any { name.endsWith(".$it", ignoreCase = true) }
  fun entries(context: Context): List<AudioEntry> {
-  val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-  val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DATE_ADDED, MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.IS_PODCAST, MediaStore.Audio.Media.DISPLAY_NAME)
+  val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+  val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DATE_ADDED, MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.IS_PODCAST, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.VOLUME_NAME)
   val result = mutableListOf<AudioEntry>()
   context.contentResolver.query(collection, projection, null, null, null)?.use { c ->
-   fun col(s: String) = c.getColumnIndexOrThrow(s)
-   while(c.moveToNext()) {
-    val id = c.getLong(col(MediaStore.Audio.Media._ID))
-    val folder = c.getString(col(MediaStore.Audio.Media.RELATIVE_PATH)) ?: "Dossier inconnu/"
-    val filename = c.getString(col(MediaStore.Audio.Media.DISPLAY_NAME)) ?: ""
-    if (!filename.lowercase().endsWithAny(".mp3", ".flac", ".aac", ".m4a", ".ogg", ".opus", ".wav", ".wma")) continue
-    val uri = ContentUris.withAppendedId(collection,id)
-    val meta = MediaMetadata.Builder().setTitle(c.getString(col(MediaStore.Audio.Media.TITLE)) ?: filename).setArtist(c.getString(col(MediaStore.Audio.Media.ARTIST)) ?: "Artiste inconnu").setAlbumTitle(c.getString(col(MediaStore.Audio.Media.ALBUM)) ?: "Album inconnu").setDurationMs(c.getLong(col(MediaStore.Audio.Media.DURATION))).setIsPlayable(true).build()
-    val item = MediaItem.Builder().setMediaId(uri.toString()).setUri(uri).setMediaMetadata(meta).build()
-    result.add(AudioEntry(item,folder,c.getLong(col(MediaStore.Audio.Media.DATE_MODIFIED)),c.getLong(col(MediaStore.Audio.Media.DATE_ADDED)),c.getInt(col(MediaStore.Audio.Media.IS_PODCAST)) == 1 || folder.contains("podcast",true)))
+   fun index(key: String) = c.getColumnIndexOrThrow(key)
+   while (c.moveToNext()) {
+    val name = c.getString(index(MediaStore.Audio.Media.DISPLAY_NAME)) ?: continue
+    if (!isAudio(name)) continue
+    val id = c.getLong(index(MediaStore.Audio.Media._ID))
+    val volume = c.getString(index(MediaStore.Audio.Media.VOLUME_NAME)) ?: "external_primary"
+    val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume), id)
+    val folder = c.getString(index(MediaStore.Audio.Media.RELATIVE_PATH)) ?: "Autres/"
+    val item = MediaItem.Builder().setMediaId(uri.toString()).setUri(uri).setMediaMetadata(MediaMetadata.Builder()
+     .setTitle(c.getString(index(MediaStore.Audio.Media.TITLE)) ?: name)
+     .setArtist(c.getString(index(MediaStore.Audio.Media.ARTIST)) ?: "Artiste inconnu")
+     .setAlbumTitle(c.getString(index(MediaStore.Audio.Media.ALBUM)) ?: "Album inconnu")
+     .setDurationMs(c.getLong(index(MediaStore.Audio.Media.DURATION))).setIsPlayable(true).build()).build()
+    result.add(AudioEntry(item, folder, c.getLong(index(MediaStore.Audio.Media.DATE_MODIFIED)), c.getLong(index(MediaStore.Audio.Media.DATE_ADDED)), c.getInt(index(MediaStore.Audio.Media.IS_PODCAST)) == 1 || folder.contains("podcast", true), if (volume == "external_primary") "Mémoire interne" else "Carte SD ($volume)"))
    }
   }
-  return result.sortedWith(compareBy<AudioEntry> { it.folder.lowercase() }.thenByDescending { it.modified }.thenByDescending { it.added })
+  return result.sortedBy { (it.item.mediaMetadata.title ?: "").toString().lowercase() }
  }
- private fun String.endsWithAny(vararg suffixes:String)=suffixes.any { endsWith(it) }
  fun songs(context: Context): List<MediaItem> = entries(context).map { it.item }
 }

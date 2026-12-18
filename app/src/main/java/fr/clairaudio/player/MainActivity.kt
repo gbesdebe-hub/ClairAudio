@@ -1,111 +1,179 @@
 package fr.clairaudio.player
 
 import android.Manifest
-import android.app.Activity
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.content.Intent
-import android.net.Uri
 import android.provider.DocumentsContract
-import androidx.documentfile.provider.DocumentFile
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.tabs.TabLayout
 import com.google.common.util.concurrent.MoreExecutors
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
  private var controller: MediaController? = null
  private lateinit var status: TextView
- private lateinit var list: LinearLayout
- private var songs = emptyList<androidx.media3.common.MediaItem>()
- private var entries = emptyList<AudioEntry>()
- private var sortByAdded = false
- private val chooseFolderRequest = 202
+ private lateinit var list: ListView
+ private lateinit var tabs: TabLayout
+ private lateinit var playButton: MaterialButton
+ private lateinit var shuffleButton: MaterialButton
+ private var entries: List<AudioEntry> = emptyList()
+ private var tab = 0
+ private var currentFolder: DocumentFile? = null
+ private var selectedTree: Uri? = null
  private var podcastFolder: Uri? = null
- override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState)
-  val screen=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(20,20,20,12) }
-  val title=TextView(this).apply { text="ClairAudio"; textSize=26f; gravity=Gravity.CENTER }
-  screen.addView(title)
-  status=TextView(this).apply { text="Bibliothèque locale, sans pochettes"; textSize=15f }
-  screen.addView(status)
-  val controls=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
-  fun button(label:String, action:()->Unit) { controls.addView(Button(this).apply { text=label; setOnClickListener { action() } },LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)) }
-  button("◀◀") { controller?.seekToPreviousMediaItem() }
-  button("▶ / ❚❚") { controller?.let { if(it.isPlaying) it.pause() else it.play() } }
-  button("▶▶") { controller?.seekToNextMediaItem() }
-  screen.addView(controls)
-  podcastFolder = getPreferences(MODE_PRIVATE).getString("podcastFolder",null)?.let(Uri::parse)
-  val folderButton=Button(this).apply { text="Dossier podcasts : choisir / modifier"; setOnClickListener { choosePodcastFolder() } }
-  screen.addView(folderButton)
-  val scan=Button(this).apply { text="Actualiser la bibliothèque"; setOnClickListener { loadSongs() } }
-  val sort=Button(this).apply { text="Tri : modification récente"; setOnClickListener { sortByAdded = !sortByAdded; text=if(sortByAdded) "Tri : ajout récent" else "Tri : modification récente"; renderSongs() } }
-  screen.addView(sort)
-  if(intent?.action == android.content.Intent.ACTION_SEND) showSharedLink(intent)
-  screen.addView(scan)
-  val scroll=ScrollView(this); list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }; scroll.addView(list); screen.addView(scroll,LinearLayout.LayoutParams(-1,0,1f)); setContentView(screen)
-  val permission=if(Build.VERSION.SDK_INT>=33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
-  if(ContextCompat.checkSelfPermission(this,permission)!=PackageManager.PERMISSION_GRANTED) ActivityCompat.requestPermissions(this,arrayOf(permission),1) else connect()
+ private var shuffle = false
+ private val requestTree = 202
+ private val requestPodcast = 203
+ private val prefs by lazy { getSharedPreferences("clairaudio", MODE_PRIVATE) }
+ private var visibleItems: List<Pair<String, () -> Unit>> = emptyList()
+
+ override fun onCreate(savedInstanceState: Bundle?) {
+  super.onCreate(savedInstanceState)
+  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 12, 12, 8) }
+  val heading = TextView(this).apply { text = "ClairAudio"; textSize = 26f; setPadding(8, 8, 8, 12) }
+  root.addView(heading)
+  tabs = TabLayout(this).apply {
+   addTab(newTab().setText("Titres")); addTab(newTab().setText("Artistes")); addTab(newTab().setText("Dossiers"))
+   addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+    override fun onTabSelected(t: TabLayout.Tab) { tab = t.position; render() }
+    override fun onTabUnselected(t: TabLayout.Tab) {}
+    override fun onTabReselected(t: TabLayout.Tab) { tab = t.position; render() }
+   })
+  }
+  root.addView(tabs)
+  status = TextView(this).apply { text = "Chargement de la bibliothèque…"; setPadding(8, 8, 8, 8) }
+  root.addView(status)
+  val toolbar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+  fun tool(text: String, action: () -> Unit): MaterialButton = MaterialButton(this).apply {
+   this.text = text; isAllCaps = false; setOnClickListener { action() }
+   toolbar.addView(this, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+  }
+  tool("Actualiser") { loadSongs() }
+  shuffleButton = tool("Aléatoire : non") { shuffle = !shuffle; controller?.shuffleModeEnabled = shuffle; shuffleButton.text = if(shuffle) "Aléatoire : oui" else "Aléatoire : non" }
+  root.addView(toolbar)
+  list = ListView(this).apply { dividerHeight = 1; setOnItemClickListener { _, _, pos, _ -> visibleItems.getOrNull(pos)?.second?.invoke() } }
+  root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+  val playerBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+  fun playback(text: String, action: () -> Unit): MaterialButton = MaterialButton(this).apply {
+   this.text = text; setOnClickListener { action() }; playerBar.addView(this, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+  }
+  playback("◀◀") { controller?.seekToPreviousMediaItem() }
+  playButton = playback("▶ / ❚❚") { controller?.let { if(it.isPlaying) it.pause() else it.play() } }
+  playback("▶▶") { controller?.seekToNextMediaItem() }
+  root.addView(playerBar)
+  setContentView(root)
+  podcastFolder = prefs.getString("podcastFolder", null)?.let(Uri::parse)
+  selectedTree = prefs.getString("musicTree", null)?.let(Uri::parse)
+  if(intent?.action == Intent.ACTION_SEND) showSharedLink(intent)
+  val permission = if(Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+  if(ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED)
+   ActivityCompat.requestPermissions(this, arrayOf(permission), 1) else connect()
  }
  private fun connect() {
-  val token=SessionToken(this,ComponentName(this,MusicService::class.java))
-  val future=MediaController.Builder(this,token).buildAsync()
-  future.addListener({ try { controller=future.get(); loadSongs() } catch(e:Exception) { status.text="Connexion audio impossible : ${e.message}" } },MoreExecutors.directExecutor())
- }
- private fun choosePodcastFolder() {
-  val picker=Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-   addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-   podcastFolder?.let { putExtra(DocumentsContract.EXTRA_INITIAL_URI,it) }
-  }
-  startActivityForResult(picker,chooseFolderRequest)
- }
- override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
-  super.onActivityResult(requestCode,resultCode,data)
-  if(requestCode!=chooseFolderRequest || resultCode!=RESULT_OK) return
-  val uri=data?.data ?: return
-  try {
-   val flags=data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-   contentResolver.takePersistableUriPermission(uri,flags)
-   podcastFolder=uri
-   getPreferences(MODE_PRIVATE).edit().putString("podcastFolder",uri.toString()).apply()
-   status.text="Dossier podcasts enregistré : ${DocumentFile.fromTreeUri(this,uri)?.name ?: uri}"
-  } catch(e:SecurityException) { status.text="Autorisation dossier refusée : ${e.message}" }
+  val future = MediaController.Builder(this, SessionToken(this, ComponentName(this, MusicService::class.java))).buildAsync()
+  future.addListener({ try { controller = future.get(); controller?.shuffleModeEnabled = shuffle; loadSongs() } catch(e:Exception) { status.text = "Erreur lecteur : ${e.message}" } }, MoreExecutors.directExecutor())
  }
  private fun loadSongs() {
-  entries = Library.entries(this)
-  renderSongs()
+  try { entries = Library.entries(this); status.text = "${entries.size} fichiers audio indexés"; render() }
+  catch(e:Exception) { status.text = "Erreur bibliothèque : ${e.message}" }
  }
- private fun renderSongs() {
-  list.removeAllViews()
-  status.text="${entries.size} fichiers audio, podcasts inclus"
-  val sorted = entries.groupBy { it.folder }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-  songs = sorted.values.flatMap { group -> if(sortByAdded) group.sortedByDescending { it.added } else group.sortedByDescending { it.modified } }.map { it.item }
-  sorted.forEach { (folder,group) ->
-   val heading=TextView(this).apply { text="📁 $folder (${group.size})"; textSize=18f; setPadding(0,16,0,8) }
-   list.addView(heading)
-   val ordered=if(sortByAdded) group.sortedByDescending { it.added } else group.sortedByDescending { it.modified }
-   ordered.forEach { entry ->
-    val song=entry.item
-    val row=Button(this).apply { isAllCaps=false; gravity=Gravity.START or Gravity.CENTER_VERTICAL; text="${song.mediaMetadata.title}  •  ${song.mediaMetadata.artist}"; setOnClickListener {
-     val index=songs.indexOfFirst { it.mediaId==song.mediaId }
-     if(index>=0) controller?.apply { setMediaItems(songs,index,0); prepare(); play() }
-     status.text="Lecture : ${song.mediaMetadata.title}"
-    } }
-    list.addView(row,LinearLayout.LayoutParams(-1,ViewGroup.LayoutParams.WRAP_CONTENT))
+ private fun showRows(rows: List<Pair<String, () -> Unit>>) {
+  visibleItems = rows
+  list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, rows.map { it.first })
+ }
+ private fun play(items: List<MediaItem>, index: Int) {
+  if(items.isEmpty()) return
+  controller?.apply { setMediaItems(items, index.coerceIn(0, items.lastIndex), 0); shuffleModeEnabled = shuffle; prepare(); play() }
+ }
+ private fun render() {
+  if(!::list.isInitialized) return
+  when(tab) {
+   0 -> {
+    val ordered = entries.sortedBy { (it.item.mediaMetadata.title ?: "").toString().lowercase() }
+    showRows(ordered.mapIndexed { i, e -> "${e.item.mediaMetadata.title}  ·  ${e.item.mediaMetadata.artist}" to { play(ordered.map { it.item }, i) } })
    }
+   1 -> {
+    val artists = entries.groupBy { (it.item.mediaMetadata.artist ?: "Artiste inconnu").toString() }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+    showRows(artists.map { (name, tracks) -> "$name  (${tracks.size})" to { showArtist(name, tracks) } })
+   }
+   else -> renderFolders()
   }
  }
- private fun showSharedLink(shared:android.content.Intent) {
-  val text=shared.getStringExtra(android.content.Intent.EXTRA_TEXT) ?: return
-  android.app.AlertDialog.Builder(this).setTitle("Lien reçu").setMessage("ClairAudio peut recevoir ce lien, mais ne télécharge pas automatiquement les flux YouTube. Pour un MP3 autorisé, téléchargez le fichier depuis sa source, puis placez-le sur la carte SD.\n\n$text").setPositiveButton("OK",null).show()
+ private fun showArtist(name: String, tracks: List<AudioEntry>) {
+  status.text = name
+  val ordered = tracks.sortedBy { (it.item.mediaMetadata.title ?: "").toString().lowercase() }
+  showRows(listOf("← Tous les artistes" to { status.text = "${entries.size} fichiers audio indexés"; render() }) + ordered.mapIndexed { i, e -> "${e.item.mediaMetadata.title}" to { play(ordered.map { it.item }, i) } })
  }
- override fun onNewIntent(intent:android.content.Intent) { super.onNewIntent(intent); setIntent(intent); if(intent.action==android.content.Intent.ACTION_SEND) showSharedLink(intent) }
- override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) { super.onRequestPermissionsResult(requestCode,permissions,grantResults); if(requestCode==1 && grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED) connect() else status.text="Autorisez l'accès aux fichiers audio dans les paramètres." }
+ private fun renderFolders() {
+  val rows = mutableListOf<Pair<String, () -> Unit>>()
+  if(currentFolder != null) {
+   val folder = currentFolder ?: return
+   status.text = "Dossier : ${folder.name}"
+   rows.add("← Retour" to { currentFolder = folder.parentFile; renderFolders() })
+   val children = try { folder.listFiles().toList() } catch(e:Exception) { emptyList() }
+   children.filter { it.isDirectory }.sortedBy { it.name?.lowercase() }.forEach { child -> rows.add("📁 ${child.name}" to { currentFolder = child; renderFolders() }) }
+   val audio = children.filter { it.isFile && Library.isAudio(it.name ?: "") }.sortedByDescending { it.lastModified() }
+   val items = audio.map { doc -> MediaItem.Builder().setMediaId(doc.uri.toString()).setUri(doc.uri).setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(doc.name ?: "Audio").setIsPlayable(true).build()).build() }
+   audio.forEachIndexed { i, doc -> rows.add("♪ ${doc.name}" to { play(items, i) }) }
+  } else {
+   status.text = "Choisis un dossier ou parcours les fichiers indexés"
+   rows.add("＋ Choisir un dossier musical (mémoire ou carte SD)" to { pickFolder(requestTree, selectedTree) })
+   rows.add("⚙ Choisir / modifier le dossier Podcasts" to { pickFolder(requestPodcast, podcastFolder) })
+   selectedTree?.let { uri -> rows.add("📁 Dossier musical sélectionné" to { currentFolder = DocumentFile.fromTreeUri(this, uri); renderFolders() }) }
+   podcastFolder?.let { uri -> rows.add("📁 Podcasts" to { currentFolder = DocumentFile.fromTreeUri(this, uri); renderFolders() }) }
+   entries.groupBy { "${it.volume} / ${it.folder}" }.toSortedMap(String.CASE_INSENSITIVE_ORDER).forEach { (folder, tracks) ->
+    rows.add("📁 $folder (${tracks.size})" to { showIndexedFolder(folder, tracks) })
+   }
+  }
+  showRows(rows)
+ }
+ private fun showIndexedFolder(name: String, tracks: List<AudioEntry>) {
+  status.text = name
+  val ordered = tracks.sortedByDescending { it.modified }
+  showRows(listOf("← Dossiers" to { renderFolders() }) + ordered.mapIndexed { i, e -> "♪ ${e.item.mediaMetadata.title}" to { play(ordered.map { it.item }, i) } })
+ }
+ private fun pickFolder(code: Int, uri: Uri?) {
+  val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+   addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+   uri?.let { putExtra(DocumentsContract.EXTRA_INITIAL_URI, it) }
+  }
+  startActivityForResult(intent, code)
+ }
+ override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+  super.onActivityResult(requestCode, resultCode, data)
+  if(resultCode != RESULT_OK || requestCode !in listOf(requestTree, requestPodcast)) return
+  val uri = data?.data ?: return
+  try {
+   val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+   contentResolver.takePersistableUriPermission(uri, flags)
+   if(requestCode == requestPodcast) { podcastFolder = uri; prefs.edit().putString("podcastFolder", uri.toString()).apply() }
+   else { selectedTree = uri; prefs.edit().putString("musicTree", uri.toString()).apply() }
+   currentFolder = DocumentFile.fromTreeUri(this, uri); renderFolders()
+  } catch(e:Exception) { status.text = "Impossible d'accéder au dossier : ${e.message}" }
+ }
+ private fun showSharedLink(shared: Intent) {
+  val text = shared.getStringExtra(Intent.EXTRA_TEXT) ?: return
+  android.app.AlertDialog.Builder(this).setTitle("Lien reçu").setMessage("Lien partagé : $text\n\nLe téléchargement YouTube n'est pas intégré.").setPositiveButton("OK", null).show()
+ }
+ override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); if(intent.action == Intent.ACTION_SEND) showSharedLink(intent) }
+ override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+  if(requestCode == 1 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) connect()
+  else status.text = "Autorise l'accès aux fichiers audio dans les paramètres Android."
+ }
  override fun onDestroy() { controller?.release(); super.onDestroy() }
 }
